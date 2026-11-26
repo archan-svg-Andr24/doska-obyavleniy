@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+web/config.json
+reports_out/
+*.docx
+*.xlsx
+*.pdf
+!requirements.txt

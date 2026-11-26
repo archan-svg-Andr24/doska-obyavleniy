@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Доска объявлений — поиск, публикация и модерация объявлений">
+  <title>Доска объявлений</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js"></script>
+  <script src="demo-data.js"></script>
+  <script src="api.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержимому</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#/" aria-label="Доска объявлений — на главную">
+        <span class="brand-mark">Д</span>
+        <span class="brand-name">Доска объявлений</span>
+      </a>
+
+      <nav class="main-nav" id="main-nav" aria-label="Основная навигация"></nav>
+
+      <div class="topbar-actions" id="topbar-actions"></div>
+
+      <button class="burger" id="burger" type="button" aria-label="Открыть меню" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+  </header>
+
+  <div class="demo-banner" id="demo-banner" hidden>
+    Демо-режим: данные показаны без подключения к серверу. Изменения сохраняются только в этой вкладке.
+    <button type="button" class="banner-close" data-action="hide-demo-banner" aria-label="Скрыть сообщение">✕</button>
+  </div>
+
+  <main id="main" class="page" tabindex="-1"></main>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+  <div class="modal-root" id="modal-root"></div>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>УП.01 · Доска объявлений</span>
+      <span id="server-status" class="server-status">Сервер: проверка…</span>
+    </div>
+  </footer>
+</body>
+</html>
