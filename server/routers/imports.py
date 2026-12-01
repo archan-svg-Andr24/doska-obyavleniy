@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from importer.xlsx_reader import ImportFormatError, parse_and_validate
 from ..repository import Repository, get_repository
 from ..schemas import ImportPreviewOut, ImportResultOut
-from ..security import SELLER, User
+from ..security import MODERATOR, User
 
 router = APIRouter(prefix="/api/import", tags=["import"])
 
@@ -18,7 +18,7 @@ async def _read(file: UploadFile) -> bytes:
 @router.post("/preview", response_model=ImportPreviewOut)
 async def preview(
     file: UploadFile = File(...),
-    user: User = Depends(SELLER),
+    user: User = Depends(MODERATOR),
     repo: Repository = Depends(get_repository),
 ):
     data = await _read(file)
@@ -34,7 +34,7 @@ async def preview(
 @router.post("/commit", response_model=ImportResultOut)
 async def commit(
     file: UploadFile = File(...),
-    user: User = Depends(SELLER),
+    user: User = Depends(MODERATOR),
     repo: Repository = Depends(get_repository),
 ):
     data = await _read(file)

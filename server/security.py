@@ -1,4 +1,4 @@
-"""Проверка учётных данных иRoles-разграничение доступа.
+"""Проверка учётных данных и разграничение доступа по ролям.
 
 Токен — подписанный HMAC-SHA256 jwt-подобный набор из трёх частей:
     base64url(заголовок).base64url(полезная нагрузка).base64url(подпись)
@@ -102,6 +102,20 @@ def get_current_user(authorization: str | None = Header(default=None)) -> User:
         raise HTTPException(401, str(exc), headers={"WWW-Authenticate": "Bearer"}) from exc
 
 
+def get_optional_user(authorization: str | None = Header(default=None)) -> User | None:
+    """Необязательная авторизация для публичного каталога.
+
+    Гость получает None и видит только опубликованные объявления без
+    контактов продавца; авторизованный пользователь — полный набор данных.
+    """
+    if not authorization:
+        return None
+    try:
+        return get_current_user(authorization)
+    except HTTPException:
+        return None
+
+
 def require_roles(*roles: str) -> Callable[..., User]:
     """Фабрика зависимостей: доступ только перечисленным ролям."""
 
@@ -115,5 +129,7 @@ def require_roles(*roles: str) -> Callable[..., User]:
 
 ADMIN = require_roles("admin")
 MODERATOR = require_roles("admin", "moderator")
-SELLER = require_roles("admin", "moderator", "seller")
+# Зарегистрированный пользователь одновременно покупатель и продавец.
+USER = require_roles("user")
 ANY_USER = get_current_user
+OPTIONAL_USER = get_optional_user

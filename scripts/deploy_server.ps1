@@ -30,7 +30,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $appDir = Split-Path -Parent $PSScriptRoot
 $projectDir = Split-Path -Parent $appDir
-if (-not $SqlDir) { $SqlDir = Join-Path $projectDir 'База данных' }
+if (-not $SqlDir) {
+    $projectSql = Join-Path $projectDir 'База данных'
+    $bundledSql = Join-Path $appDir 'database'
+    $SqlDir = if (Test-Path -LiteralPath $projectSql) { $projectSql } else { $bundledSql }
+}
 
 function Get-DotEnv {
     param([string]$Path)

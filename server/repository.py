@@ -89,9 +89,20 @@ class Repository:
 
     # --------------------------------------------------------------- sellers
     def list_sellers(self) -> list[dict]:
+        """Справочник продавцов с количеством всех их объявлений.
+
+        Правило подсчёта: учитываются объявления во всех статусах
+        (pending, published, hidden, rejected), поскольку столбец
+        «Объявлений» показывает общий вклад продавца в площадку.
+        """
         with self._connect() as conn:
             return conn.execute(
-                "SELECT seller_id, full_name, phone, email, is_active FROM ads.seller ORDER BY seller_id"
+                """SELECT s.seller_id, s.full_name, s.phone, s.email, s.is_active,
+                          count(l.listing_id)::integer AS listings_count
+                   FROM ads.seller s
+                   LEFT JOIN ads.listing l ON l.seller_id = s.seller_id
+                   GROUP BY s.seller_id, s.full_name, s.phone, s.email, s.is_active
+                   ORDER BY s.seller_id"""
             ).fetchall()
 
     def create_seller(self, data: dict) -> dict:
@@ -127,7 +138,7 @@ class Repository:
             return conn.execute(
                 """SELECT * FROM ads.fn_search_listings(
                        %s::integer, %s::numeric, %s::numeric, %s::text,
-                       %s::ads.listing_status, %s::integer, %s::integer)""",
+                       %s::ads.listing_status, %s::integer, %s::integer, %s::integer)""",
                 (
                     filters.get("category_id"),
                     filters.get("price_from"),
@@ -136,6 +147,7 @@ class Repository:
                     filters.get("status"),
                     filters.get("limit", 50),
                     filters.get("offset", 0),
+                    filters.get("seller_id"),
                 ),
             ).fetchall()
 
@@ -149,47 +161,67 @@ class Repository:
         return row
 
     def create_listing(self, data: dict, user: User) -> dict:
-        status = data.get("status") or "pending"
-        if user.role == "seller":
-            status = "pending"  # продавец не минует модерацию
+        """Создаёт объявление от имени текущего пользователя.
+
+        Профиль продавца всегда берётся из учётной записи, поэтому подставить
+        чужой seller_id через тело запроса нельзя. Новое объявление любого
+        пользователя получает статус «на модерации».
+        """
+        if user.seller_id is None:
+            raise ConflictError("Учётная запись не привязана к профилю продавца")
         with self._connect() as conn:
             listing_id = conn.execute(
                 """INSERT INTO ads.listing
                        (title, description, price, category_id, seller_id, status)
-                   VALUES (%s, %s, %s, %s, %s, %s) RETURNING listing_id""",
+                   VALUES (%s, %s, %s, %s, %s, 'pending') RETURNING listing_id""",
                 (
                     data["title"],
                     data["description"],
                     data["price"],
                     data["category_id"],
-                    data["seller_id"],
-                    status,
+                    user.seller_id,
                 ),
             ).fetchone()["listing_id"]
         return self.get_listing(listing_id)
 
     def update_listing(self, listing_id: int, data: dict, user: User) -> dict:
-        allowed = ("title", "description", "price", "category_id", "seller_id", "status")
-        fields = [
-            field for field in allowed
-            if field in data and not (user.role == "seller" and field == "status")
-        ]
-        if not fields:
-            return self.get_listing(listing_id)
-        sets = [sql.SQL("{} = %s").format(sql.Identifier(field)) for field in fields]
-        values = [data[field] for field in fields]
+        """Изменяет только своё объявление и возвращает его на модерацию.
+
+        Если опубликованное объявление отредактировано, статус автоматически
+        сбрасывается на pending: изменённый текст должен проверить модератор.
+        Поля seller_id и status из запроса игнорируются.
+        """
+        if user.seller_id is None:
+            raise ConflictError("Учётная запись не привязана к профилю продавца")
+        allowed = ("title", "description", "price", "category_id")
+        fields = [field for field in allowed if field in data]
         with self._connect() as conn:
             with conn.transaction():
-                if "status" in fields:
-                    conn.execute(
-                        "SELECT set_config('app.current_user_id', %s, true)", (str(user.user_id),)
+                owner = conn.execute(
+                    "SELECT seller_id, status::text AS status FROM ads.listing WHERE listing_id=%s FOR UPDATE",
+                    (listing_id,),
+                ).fetchone()
+                if owner is None:
+                    raise NotFoundError("Объявление не найдено")
+                if owner["seller_id"] != user.seller_id:
+                    raise ConflictError("Можно изменять только свои объявления")
+                if fields:
+                    if owner["status"] == "published":
+                        fields.append("status")
+                        data = {**data, "status": "pending"}
+                        conn.execute(
+                            "SELECT set_config('app.current_user_id', %s, true)", (str(user.user_id),)
+                        )
+                        conn.execute(
+                            "SELECT set_config('app.moderation_comment', %s, true)",
+                            ("Повторная модерация после изменения объявления",),
+                        )
+                    sets = [sql.SQL("{} = %s").format(sql.Identifier(field)) for field in fields]
+                    values = [data[field] for field in fields]
+                    query = sql.SQL("UPDATE ads.listing SET {} WHERE listing_id=%s").format(
+                        sql.SQL(", ").join(sets)
                     )
-                query = sql.SQL("UPDATE ads.listing SET {} WHERE listing_id=%s RETURNING listing_id").format(
-                    sql.SQL(", ").join(sets)
-                )
-                row = conn.execute(query, (*values, listing_id)).fetchone()
-        if row is None:
-            raise NotFoundError("Объявление не найдено")
+                    conn.execute(query, (*values, listing_id))
         return self.get_listing(listing_id)
 
     def delete_listing(self, listing_id: int) -> None:
@@ -237,14 +269,15 @@ class Repository:
     def buy_promotion(self, listing_id: int, promotion_type: str, user: User) -> int:
         with self._connect() as conn:
             with conn.transaction():
-                if user.role == "seller":
-                    owner = conn.execute(
-                        "SELECT seller_id FROM ads.listing WHERE listing_id=%s", (listing_id,)
-                    ).fetchone()
-                    if owner is None:
-                        raise NotFoundError("Объявление не найдено")
-                    if owner["seller_id"] != user.seller_id:
-                        raise ConflictError("Можно продвигать только свои объявления")
+                if user.seller_id is None:
+                    raise ConflictError("Продвигать объявления может только зарегистрированный пользователь")
+                owner = conn.execute(
+                    "SELECT seller_id FROM ads.listing WHERE listing_id=%s", (listing_id,)
+                ).fetchone()
+                if owner is None:
+                    raise NotFoundError("Объявление не найдено")
+                if owner["seller_id"] != user.seller_id:
+                    raise ConflictError("Можно продвигать только свои объявления")
                 try:
                     payment_id = conn.execute(
                         "SELECT ads.fn_buy_promotion(%s, %s::ads.promotion_type) AS payment_id",
@@ -258,12 +291,19 @@ class Repository:
                     raise RepositoryError("Не удалось купить продвижение") from exc
         return int(payment_id)
 
-    def list_payments(self, listing_id: int | None) -> list[dict]:
-        where = "" if listing_id is None else "WHERE listing_id=%s"
-        params: tuple = () if listing_id is None else (listing_id,)
+    def list_payments(self, listing_id: int | None, seller_id: int | None = None) -> list[dict]:
+        conditions: list[str] = []
+        params: list[object] = []
+        if listing_id is not None:
+            conditions.append("listing_id=%s")
+            params.append(listing_id)
+        if seller_id is not None:
+            conditions.append("seller_id=%s")
+            params.append(seller_id)
+        where = "WHERE " + " AND ".join(conditions) if conditions else ""
         with self._connect() as conn:
             return conn.execute(
-                f"SELECT * FROM ads.v_payment_receipt {where} ORDER BY paid_at DESC", params
+                f"SELECT * FROM ads.v_payment_receipt {where} ORDER BY paid_at DESC", tuple(params)
             ).fetchall()
 
     def get_receipt(self, payment_id: int) -> dict:

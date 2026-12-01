@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends
 
 from ..repository import Repository, get_repository
 from ..schemas import CategoryIn, CategoryOut, SellerIn, SellerOut
-from ..security import ADMIN, SELLER
+from ..security import ADMIN
 
 router = APIRouter(prefix="/api", tags=["dictionaries"])
 
@@ -36,13 +36,13 @@ def sellers(repo: Repository = Depends(get_repository)):
 
 
 @router.post("/sellers", response_model=SellerOut, status_code=201)
-def create_seller(data: SellerIn, user=Depends(SELLER), repo: Repository = Depends(get_repository)):
+def create_seller(data: SellerIn, user=Depends(ADMIN), repo: Repository = Depends(get_repository)):
     return repo.create_seller(data.model_dump())
 
 
 @router.put("/sellers/{seller_id}", response_model=SellerOut)
 def update_seller(
-    seller_id: int, data: SellerIn, user=Depends(SELLER), repo: Repository = Depends(get_repository)
+    seller_id: int, data: SellerIn, user=Depends(ADMIN), repo: Repository = Depends(get_repository)
 ):
     return repo.update_seller(seller_id, data.model_dump())
 

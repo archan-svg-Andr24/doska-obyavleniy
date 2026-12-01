@@ -52,6 +52,7 @@ class SellerIn(StrictModel):
 class SellerOut(SellerIn):
     seller_id: int
     is_active: bool
+    listings_count: int = 0
 
 
 class ListingIn(StrictModel):
@@ -59,7 +60,9 @@ class ListingIn(StrictModel):
     description: str = Field(min_length=10)
     price: Decimal = Field(gt=0)
     category_id: int = Field(gt=0)
-    seller_id: int = Field(gt=0)
+    # Поле оставлено для совместимости запросов: сервер всегда подставляет
+    # профиль продавца из учётной записи, а не из тела запроса.
+    seller_id: int | None = Field(default=None, gt=0)
     status: Status | None = None
 
 
@@ -68,6 +71,8 @@ class ListingUpdate(StrictModel):
     description: str | None = Field(default=None, min_length=10)
     price: Decimal | None = Field(default=None, gt=0)
     category_id: int | None = Field(default=None, gt=0)
+    # Эти поля принимаются, но игнорируются: владелец и статус
+    # определяются сервером по учётной записи и результату модерации.
     seller_id: int | None = Field(default=None, gt=0)
     status: Status | None = None
 
@@ -89,6 +94,7 @@ class ListingOut(BaseModel):
     seller_phone: str | None = None
     seller_email: str | None = None
     is_promoted: bool = False
+    promotion_level: int = 0
     promotion_type: str | None = None
     promotion_name: str | None = None
     promoted_until: datetime | None = None

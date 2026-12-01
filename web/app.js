@@ -25,7 +25,11 @@
   const modalRoot = document.getElementById("modal-root");
   const toasts = document.getElementById("toast-stack");
 
-  const ROLE_LABELS = { admin: "Администратор", moderator: "Модератор", seller: "Продавец", buyer: "Покупатель" };
+  const ROLE_LABELS = {
+    admin: "Администратор",
+    moderator: "Модератор",
+    user: "Пользователь (покупатель и продавец)"
+  };
   const STATUS_LABELS = { published: "Опубликовано", pending: "На модерации", hidden: "Скрыто", rejected: "Отклонено" };
   const STATUS_STYLE = {
     published: "background:#dcfce7;color:#166534",
@@ -90,10 +94,26 @@
   }
 
   function isModerator() { return state.user && ["admin", "moderator"].includes(state.user.role); }
-  function canPublish() { return state.user && ["admin", "moderator", "seller"].includes(state.user.role); }
+  function isRegisteredUser() {
+    return Boolean(state.user && state.user.role === "user" &&
+      state.user.seller_id !== null && state.user.seller_id !== undefined);
+  }
+  function canPublish() { return isRegisteredUser(); }
   function owns(item) {
-    return state.user && (state.user.role === "admin" ||
-      (state.user.seller_id !== null && state.user.seller_id !== undefined && item.seller_id === state.user.seller_id));
+    return isRegisteredUser() && item.seller_id === state.user.seller_id;
+  }
+  function promotionLevel(item) {
+    if (!item || !item.is_promoted) return 0;
+    if (item.promotion_level) return Number(item.promotion_level);
+    return { premium: 3, top: 2, highlight: 1 }[item.promotion_type] || 0;
+  }
+  function promotionBadge(item) {
+    const level = promotionLevel(item);
+    if (!level) return "";
+    const names = { 3: "★ Премиум-размещение", 2: "↑ Поднятие в топ", 1: "◆ Выделение цветом" };
+    const classes = { 3: " badge-premium", 2: " badge-top", 1: " badge-highlight" };
+    return '<span class="badge badge-promoted' + (classes[level] || "") + '">' +
+      esc(names[level] || item.promotion_name || "Продвижение") + "</span>";
   }
 
   function setDemoMode(on) {
@@ -185,7 +205,7 @@
   async function viewHome(seq) {
     mount(
       '<section class="hero"><h1>Найдите то, что нужно</h1>' +
-      '<p>Объявления продавцов в пяти категориях: поиск, фильтры по категориям и цене, счётчик просмотров и платное продвижение.</p>' +
+      '<p>Объявления в двадцати категориях: поиск, фильтры по категориям и цене, счётчик просмотров и платное продвижение.</p>' +
       '<div class="search-row"><input id="hero-query" type="search" placeholder="Поиск по названию и описанию" ' +
       'value="' + esc(state.filters.query) + '" aria-label="Поиск объявлений">' +
       '<button type="button" class="btn btn-primary" data-action="hero-search">Найти</button></div></section>' +
@@ -222,7 +242,7 @@
       'placeholder="0.00" value="' + esc(state.filters.price_from) + '"></div>' +
       '<div class="field"><label for="price-to">Цена до, ₽</label><input id="price-to" type="number" min="0" step="0.01" ' +
       'placeholder="100000.00" value="' + esc(state.filters.price_to) + '"></div>' +
-      (isModerator() || (state.user && state.user.seller_id)
+      (isModerator()
         ? '<div class="field"><label for="filter-status">Статус</label><select id="filter-status"><option value="">Все статусы</option>' +
           statusOptions + "</select></div>"
         : "") +
@@ -230,11 +250,14 @@
       '<button type="button" class="btn btn-ghost" data-action="reset-filters">Сбросить</button></div>';
 
     const params = Object.assign({}, state.filters, { limit: 50 });
-    const items = await call(
+    let items = await call(
       function () { return api.get("/api/listings", params); },
       function () { return demo.listings(params); }
     );
     if (seq !== renderSeq) return;
+    // Гость видит только опубликованные объявления — то же правило
+    // действует на сервере, здесь оно повторено для демо-режима.
+    if (!state.user) items = items.filter(function (item) { return item.status === "published"; });
 
     document.getElementById("result-count").textContent = "Найдено: " + items.length;
     const results = document.getElementById("results");
@@ -244,9 +267,10 @@
   }
 
   function listingCard(item) {
-    const promoted = item.is_promoted ? '<span class="badge badge-promoted">★ ' + esc(item.promotion_name || "Продвижение") + "</span>" : "";
-    return '<article class="listing-card' + (item.is_promoted ? " promoted" : "") + '">' +
-      '<div class="card-badges">' + statusBadge(item.status) + promoted + "</div>" +
+    const level = promotionLevel(item);
+    const promoClass = level === 3 ? " promo-premium" : level === 2 ? " promo-top" : level === 1 ? " promo-highlight" : "";
+    return '<article class="listing-card' + (level ? " promoted" + promoClass : "") + '">' +
+      '<div class="card-badges">' + statusBadge(item.status) + promotionBadge(item) + "</div>" +
       '<h3><a href="#/listing/' + item.listing_id + '">' + esc(item.title) + "</a></h3>" +
       '<div class="card-price">' + money(item.price) + "</div>" +
       '<div class="card-meta"><span>' + esc(item.category_name) + "</span><span>" + esc(item.seller_name) + "</span></div>" +
@@ -274,9 +298,18 @@
       } catch (_) { /* счётчик просмотров не должен блокировать страницу */ }
     }
 
-    const promoted = item.is_promoted
-      ? '<span class="badge badge-promoted">★ ' + esc(item.promotion_name || "Продвижение") + "</span>" : "";
     const sellerInitials = initials(item.seller_name);
+    const sellerCard = state.user
+      ? '<section class="card pad seller-card"><div class="seller-head"><span class="seller-avatar">' + esc(sellerInitials) +
+        '</span><div><div class="seller-name">' + esc(item.seller_name) + '</div>' +
+        '<div class="seller-contacts">' + esc(item.seller_phone || "Телефон не указан") +
+        " · " + esc(item.seller_email || "E-mail не указан") + "</div></div></div>" +
+        '<a class="btn btn-success btn-block btn-sm" href="tel:' + esc((item.seller_phone || "").replace(/[^+\d]/g, "")) +
+        '">Позвонить продавцу</a></section>'
+      : '<section class="card pad seller-card"><div class="seller-head"><span class="seller-avatar">' + esc(sellerInitials) +
+        '</span><div><div class="seller-name">' + esc(item.seller_name) + '</div>' +
+        '<div class="seller-contacts">Контакты доступны после входа в аккаунт</div></div></div>' +
+        '<button type="button" class="btn btn-primary btn-block btn-sm" data-action="open-login">Войти, чтобы связаться</button></section>';
     const tariffs = canPublish() && owns(item)
       ? '<section class="card pad"><h3 class="side-title">Платное продвижение</h3>' +
         TARIFFS.map(function (tariff) {
@@ -315,7 +348,7 @@
       '<p><a href="#/">Объявления</a> / ' + esc(item.title) + "</p>" +
       '<div class="detail-grid"><div><section class="card pad">' +
       '<h1 class="section-title">' + esc(item.title) + "</h1>" +
-      '<div class="detail-badges">' + statusBadge(item.status) + promoted + "</div>" +
+      '<div class="detail-badges">' + statusBadge(item.status) + promotionBadge(item) + "</div>" +
       '<div class="detail-price">' + money(item.price) + "</div>" +
       '<h2 class="side-title">Описание</h2><p class="detail-description">' + esc(item.description) + "</p>" +
       '<p class="detail-dates">Создано: ' + esc(dateText(item.created_at, true)) +
@@ -328,12 +361,7 @@
       "<dt>Просмотры</dt><dd>" + item.views_count + " " + pluralViews(item.views_count) + "</dd>" +
       "<dt>Продвижение</dt><dd>" + esc(item.promotion_name || "Не покупалось") + "</dd>" +
       "<dt>Действует до</dt><dd>" + esc(dateText(item.promoted_until, false)) + "</dd></dl></section>" +
-      '<section class="card pad seller-card"><div class="seller-head"><span class="seller-avatar">' + esc(sellerInitials) +
-      '</span><div><div class="seller-name">' + esc(item.seller_name) + '</div>' +
-      '<div class="seller-contacts">' + esc(item.seller_phone || "Телефон не указан") +
-      " · " + esc(item.seller_email || "E-mail не указан") + "</div></div></div>" +
-      '<a class="btn btn-success btn-block btn-sm" href="tel:' + esc((item.seller_phone || "").replace(/[^+\d]/g, "")) +
-      '">Позвонить продавцу</a></section>' +
+      sellerCard +
       tariffs + moderation + controls +
       '<section class="card pad"><h3 class="side-title">Отчёт</h3>' + download + "</section>" +
       "</div></div>";
@@ -342,7 +370,9 @@
   // --------------------------------------------------------------- форма
   async function viewForm(id, seq) {
     if (!canPublish()) {
-      mount('<div class="empty"><strong>Недостаточно прав</strong>Для публикации объявления войдите как продавец, модератор или администратор.</div>');
+      mount('<div class="empty"><strong>Недостаточно прав</strong>' +
+        'Публиковать и изменять объявления может зарегистрированный пользователь. ' +
+        'Модератор и администратор работают в настольном АРМ.</div>');
       return;
     }
     let item = null;
@@ -353,23 +383,19 @@
       );
       if (seq !== renderSeq) return;
       if (!owns(item)) {
-        mount('<div class="empty"><strong>Нет доступа к объявлению</strong>Изменить его может только владелец или администратор.</div>');
+        mount('<div class="empty"><strong>Нет доступа к объявлению</strong>Изменить его может только владелец.</div>');
         return;
       }
     }
     state.formId = id || null;
-    const sellerOptions = state.sellers.map(function (seller) {
-      const selected = item ? item.seller_id === seller.seller_id
-        : (state.user.seller_id && state.user.seller_id === seller.seller_id);
-      return '<option value="' + seller.seller_id + '"' + (selected ? " selected" : "") + ">" +
-        esc(seller.full_name) + "</option>";
-    }).join("");
-    const statusSelect = isModerator()
-      ? '<div class="field"><label for="f-status">Статус</label><select id="f-status">' +
-        Object.keys(STATUS_LABELS).map(function (status) {
-          return '<option value="' + status + '"' + (item && item.status === status ? " selected" : "") + ">" +
-            esc(STATUS_LABELS[status]) + "</option>";
-        }).join("") + "</select></div>"
+    const ownSeller = state.sellers.find(function (seller) {
+      return seller.seller_id === state.user.seller_id;
+    });
+    const sellerField = '<div class="field"><label>Продавец</label>' +
+      '<input value="' + esc(ownSeller ? ownSeller.full_name : "Профиль №" + state.user.seller_id) + '" readonly>' +
+      '<div class="field-hint">Профиль продавца подставляется из учётной записи и не изменяется.</div></div>';
+    const moderationNote = item && item.status === "published"
+      ? '<div class="notice notice-warn">После сохранения опубликованное объявление будет отправлено на повторную модерацию.</div>'
       : "";
 
     mount('<div class="section-head"><div><h1 class="section-title">' + (item ? "Изменение объявления №" + item.listing_id : "Новое объявление") +
@@ -387,9 +413,8 @@
         return '<option value="' + category.category_id + '"' + (item && item.category_id === category.category_id ? " selected" : "") + ">" +
           esc(category.name) + "</option>";
       }).join("") + "</select></div>" +
-      '<div class="field"><label for="f-seller">Продавец *</label><select id="f-seller">' + sellerOptions + "</select></div>" +
-      statusSelect +
-      '</div><div class="form-actions"><button type="submit" class="btn btn-success">Сохранить объявление</button>' +
+      sellerField +
+      '</div>' + moderationNote + '<div class="form-actions"><button type="submit" class="btn btn-success">Сохранить объявление</button>' +
       '<a class="btn btn-ghost" href="#/">Отмена</a></div></form>');
   }
 
@@ -399,10 +424,8 @@
     const price = Number(document.getElementById("f-price").value);
     const payload = {
       title: title, description: description, price: price,
-      category_id: Number(document.getElementById("f-category").value),
-      seller_id: Number(document.getElementById("f-seller").value)
+      category_id: Number(document.getElementById("f-category").value)
     };
-    if (isModerator()) payload.status = document.getElementById("f-status").value;
     let valid = true;
     const errors = {
       title: title.length < 3 ? "Не менее 3 символов" : "",
@@ -418,9 +441,11 @@
     const id = state.formId;
     const data = await call(
       function () { return id ? api.put("/api/listings/" + id, payload) : api.post("/api/listings", payload); },
-      function () { return id ? demo.updateListing(id, payload, state.user || { role: "seller" }) : demo.createListing(payload, state.user || { role: "seller" }); }
+      function () { return id ? demo.updateListing(id, payload, state.user) : demo.createListing(payload, state.user); }
     );
-    toast(id ? "Объявление сохранено" : "Объявление создано", "success");
+    toast(id && data.status === "pending"
+      ? "Объявление сохранено и отправлено на повторную модерацию"
+      : (id ? "Объявление сохранено" : "Объявление создано и отправлено на модерацию"), "success");
     navigate("#/listing/" + data.listing_id);
   }
 
@@ -429,6 +454,12 @@
     if (!state.user) {
       mount('<div class="empty"><strong>Личный кабинет</strong>Войдите в аккаунт, чтобы увидеть свои объявления и платежи.</div>' +
         '<div class="toolbar"><button type="button" class="btn btn-primary" data-action="open-login">Войти</button></div>');
+      return;
+    }
+    if (!isRegisteredUser()) {
+      mount('<div class="empty"><strong>Личный кабинет недоступен</strong>' +
+        'Учётные записи модератора и администратора не имеют профиля продавца. ' +
+        'Для публикации объявлений войдите как пользователь.</div>');
       return;
     }
     const seller = state.sellers.find(function (item) { return item.seller_id === state.user.seller_id; });
@@ -540,8 +571,8 @@
       '<div class="field"><label for="login-password">Пароль</label>' +
       '<input id="login-password" type="password" autocomplete="current-password" required></div>' +
       '<button type="submit" class="btn btn-primary btn-block">Войти</button></form>' +
-      '<p class="modal-hint">Учебные учётные записи: admin / admin123, moderator / moder123, ' +
-      'seller_smirnov / seller123, buyer / buyer123.</p></div>');
+      '<p class="modal-hint">Учебные учётные записи: user_smirnov / user123 (покупатель и продавец), ' +
+      'user_kozlova / user123, moderator / moder123, admin / admin123.</p></div>');
   }
 
   function openCommentModal(id, status) {

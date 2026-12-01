@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends
 
 from ..repository import Repository, get_repository
 from ..schemas import PaymentOut, PromotionRequest
-from ..security import SELLER, User
+from ..security import ANY_USER, USER, User
 
 router = APIRouter(prefix="/api", tags=["promotion"])
 
@@ -12,7 +12,7 @@ router = APIRouter(prefix="/api", tags=["promotion"])
 def buy_promotion(
     listing_id: int,
     data: PromotionRequest,
-    user: User = Depends(SELLER),
+    user: User = Depends(USER),
     repo: Repository = Depends(get_repository),
 ):
     payment_id = repo.buy_promotion(listing_id, data.promotion_type, user)
@@ -23,5 +23,11 @@ def buy_promotion(
 
 
 @router.get("/payments", response_model=list[PaymentOut])
-def payments(listing_id: int | None = None, repo: Repository = Depends(get_repository)):
-    return repo.list_payments(listing_id)
+def payments(
+    listing_id: int | None = None,
+    user: User = Depends(ANY_USER),
+    repo: Repository = Depends(get_repository),
+):
+    # Пользователь видит только свои платежи, сотрудники — все.
+    seller_id = user.seller_id if user.role == "user" else None
+    return repo.list_payments(listing_id, seller_id)

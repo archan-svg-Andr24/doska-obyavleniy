@@ -171,6 +171,9 @@ class SellerView(QWidget):
         self.categories_mode = categories_mode
         role = (api.user or {}).get("role")
         self.can_delete = role == "admin"
+        # Ведение справочников — функция администратора; модератор
+        # работает с объявлениями, импортом и отчётами.
+        self.can_manage = role == "admin"
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -179,7 +182,9 @@ class SellerView(QWidget):
         bottom = QHBoxLayout()
         bottom.setSpacing(12)
         bottom.addWidget(self._build_categories(), 2)
-        bottom.addWidget(self._build_category_form(), 1)
+        form = self._build_category_form()
+        form.setVisible(self.can_manage)
+        bottom.addWidget(form, 1)
         layout.addLayout(bottom, 1)
 
     # ------------------------------------------------------------------ продавцы
@@ -218,6 +223,8 @@ class SellerView(QWidget):
         self.seller_delete.setEnabled(False)
         self.seller_edit.setEnabled(False)
         self.seller_delete.setVisible(self.can_delete)
+        self.seller_add.setVisible(self.can_manage)
+        self.seller_edit.setVisible(self.can_manage)
         return frame
 
     # ----------------------------------------------------------------- категории
@@ -286,18 +293,12 @@ class SellerView(QWidget):
         try:
             sellers = self.api.get("/api/sellers")
             categories = self.api.get("/api/categories")
-            listings = self.api.get("/api/listings")
         except ApiError as exc:
             show_error(self, str(exc))
             return
 
-        # Сколько объявлений закреплено за продавцом — данные уже есть в списке объявлений.
-        counts: dict[int, int] = {}
-        for row in listings:
-            seller_id = row.get("seller_id")
-            if seller_id is not None:
-                counts[seller_id] = counts.get(seller_id, 0) + 1
-
+        # Количество объявлений рассчитывает сервер по всем статусам
+        # (функция подсчёта покрыта модульными тестами).
         self.sellers.setRowCount(0)
         self.sellers.setRowCount(len(sellers))
         for index, row in enumerate(sellers):
@@ -306,7 +307,7 @@ class SellerView(QWidget):
             cell(self.sellers, index, 1, text=str(row.get("full_name")), payload=row, bold=True)
             cell(self.sellers, index, 2, text=str(row.get("phone") or "—"), payload=row, muted=True)
             cell(self.sellers, index, 3, text=str(row.get("email") or "—"), payload=row, muted=True)
-            cell(self.sellers, index, 4, text=str(counts.get(row.get("seller_id"), 0)), payload=row, muted=True)
+            cell(self.sellers, index, 4, text=str(row.get("listings_count", 0)), payload=row, muted=True)
             active = bool(row.get("is_active", True))
             label = "Активен" if active else "Архив"
             colors = ("#DCFCE7", "#166534") if active else ("#E2E8F0", "#475569")

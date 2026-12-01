@@ -288,10 +288,22 @@ class PromotionView(QWidget):
         row.addWidget(self.pay_button, 0, Qt.AlignmentFlag.AlignBottom)
         row.addWidget(cancel, 0, Qt.AlignmentFlag.AlignBottom)
         box.addLayout(row)
-        self.payment_hint = hint(
-            "После оплаты квитанция сохраняется в папку «Документы», платёж попадает в историю.",
-            green=True,
-        )
+        role = (self.api.user or {}).get("role")
+        if role in ("admin", "moderator"):
+            # В АРМ администратора и модератора покупка продвижения
+            # недоступна: это пользовательская функция веб-кабинета.
+            self.pay_button.setVisible(False)
+            self.amount.setEnabled(False)
+            self.payment_hint = hint(
+                "Покупка продвижения выполняется пользователем в личном кабинете "
+                "на сайте. В АРМ доступны тарифы и история платежей.",
+                amber=True,
+            )
+        else:
+            self.payment_hint = hint(
+                "После оплаты квитанция сохраняется в папку «Документы», платёж попадает в историю.",
+                green=True,
+            )
         box.addWidget(self.payment_hint)
         self.pay_button.clicked.connect(self.buy_promotion)
         return frame

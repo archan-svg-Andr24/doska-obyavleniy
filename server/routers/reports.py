@@ -1,12 +1,12 @@
 """Формирование DOCX, XLSX и PDF на сервере."""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
 from reports.docx_card import render_listing_card
 from reports.pdf_receipt import render_receipt
 from reports.xlsx_price import render_price_list
 from ..repository import Repository, get_repository
-from ..security import ANY_USER
+from ..security import ANY_USER, User
 
 router = APIRouter(prefix="/api/reports", tags=["reports"], dependencies=[Depends(ANY_USER)])
 
@@ -36,6 +36,12 @@ def category_xlsx(category_id: int, repo: Repository = Depends(get_repository)):
 
 
 @router.get("/receipt/{payment_id}/pdf")
-def receipt_pdf(payment_id: int, repo: Repository = Depends(get_repository)):
+def receipt_pdf(
+    payment_id: int,
+    user: User = Depends(ANY_USER),
+    repo: Repository = Depends(get_repository),
+):
     data = repo.get_receipt(payment_id)
+    if user.role == "user" and data.get("seller_id") != user.seller_id:
+        raise HTTPException(404, "Платёж не найден")
     return _download(render_receipt(data), "application/pdf", f"receipt_{payment_id}.pdf")

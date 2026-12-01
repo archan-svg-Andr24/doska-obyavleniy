@@ -140,7 +140,9 @@ class ListingCardDialog(QDialog):
         badges.addWidget(Pill(status_text, status_bg, status_fg, padding=12))
         if item.get("is_promoted"):
             tariff = TARIFFS.get(str(item.get("promotion_type")), TARIFFS["premium"])
-            badges.addWidget(Pill(f"★ {tariff[0].upper()}", PALETTE["purple_soft"], PALETTE["purple"], padding=12))
+            level = int(item.get("promotion_level") or 0)
+            mark = {3: "★", 2: "↑", 1: "◆"}.get(level, "★")
+            badges.addWidget(Pill(f"{mark} {tariff[0].upper()}", PALETTE["purple_soft"], PALETTE["purple"], padding=12))
         badges.addStretch(1)
 
         layout.addWidget(title)
@@ -246,8 +248,10 @@ class ListingCardDialog(QDialog):
         call.setEnabled(bool(item.get("seller_phone")))
         promote = button("Продвинуть", "purple", width=140, height=40)
         edit = button("Изменить", "primary", width=200, height=40)
-        edit.setEnabled(can_edit)
-        promote.setEnabled(can_edit)
+        # В АРМ администратора и модератора пользовательские действия
+        # создания, редактирования и продвижения объявлений недоступны.
+        edit.setVisible(can_edit)
+        promote.setVisible(can_edit)
         actions.addWidget(call)
         actions.addWidget(promote)
         actions.addWidget(edit)
@@ -488,7 +492,9 @@ class ListingsView(QWidget):
         self.say = status_callback
         role = (api.user or {}).get("role")
         self.can_moderate = role in ("admin", "moderator")
-        self.can_edit = role in ("admin", "moderator", "seller")
+        # Десктоп — рабочее место администратора и модератора: создание и
+        # редактирование объявлений выполняет пользователь в веб-версии.
+        self.can_edit = False
         self.can_delete = role == "admin"
         self._rows: list[dict] = []
 
@@ -567,6 +573,8 @@ class ListingsView(QWidget):
         )
         layout.addWidget(table_card, 1)
 
+        self.add_button.setVisible(self.can_edit)
+        self.edit_button.setVisible(self.can_edit)
         self.add_button.clicked.connect(self.add)
         self.edit_button.clicked.connect(self.edit)
         self.delete_button.clicked.connect(self.delete)
@@ -622,19 +630,23 @@ class ListingsView(QWidget):
         table.setRowCount(len(rows))
         for index, row in enumerate(rows):
             table.setRowHeight(index, 44)
-            cell(table, index, 0, text=str(row.get("listing_id")), payload=row, muted=True)
-            promotions = row.get("promotion_name")
-            cell(
-                table, index, 1,
-                text=f"★ {row.get('title')}" if promotions else str(row.get("title")),
-                payload=row,
-                bold=True,
-            )
-            cell(table, index, 2, text=str(row.get("category_name", "")), payload=row, muted=True)
+            # Иерархия продвижения: премиум и топ меняют позицию,
+            # выделение цветом оставляет строку на месте, но подсвечивает её.
+            level = int(row.get("promotion_level") or 0)
+            if not level and row.get("is_promoted"):
+                level = {"premium": 3, "top": 2, "highlight": 1}.get(str(row.get("promotion_type")), 0)
+            tint = {3: "#F5F3FF", 2: "#EFF6FF", 1: "#FFFBEB"}.get(level)
+            mark = {3: "★ ", 2: "↑ ", 1: "◆ "}.get(level, "")
+            cell(table, index, 0, text=str(row.get("listing_id")), payload=row, muted=True, tint=tint)
+            cell(table, index, 1, text=mark + str(row.get("title")), payload=row,
+                 bold=True, tint=tint)
+            cell(table, index, 2, text=str(row.get("category_name", "")), payload=row,
+                 muted=True, tint=tint)
             cell(table, index, 3, text=money(row.get("price")), payload=row,
                  align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, bold=True,
-                 two_line=None)
-            cell(table, index, 4, text=short_name(row.get("seller_name")), payload=row, muted=True)
+                 two_line=None, tint=tint)
+            cell(table, index, 4, text=short_name(row.get("seller_name")), payload=row,
+                 muted=True, tint=tint)
             bg, fg, label = STATUS.get(str(row.get("status")), (
                 PALETTE["surface_soft"], PALETTE["text_soft"], str(row.get("status"))))
             cell(table, index, 5, text=label, payload=row, pill=label, colors=(bg, fg))

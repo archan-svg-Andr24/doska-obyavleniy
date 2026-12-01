@@ -106,7 +106,10 @@ class LoginWindow(QDialog):
         forgot = QLabel('<a href="hint" style="color:#2563EB; text-decoration:none;">Забыли пароль?</a>')
         forgot.setObjectName("login-link")
         forgot.linkActivated.connect(
-            lambda _: self._show_error("Демо-доступ: admin / admin123, moderator / moder123, seller_smirnov / seller123")
+            lambda _: self._show_error(
+                "Демо-доступ АРМ: admin / admin123, moderator / moder123. "
+                "Пользовательские функции доступны на сайте."
+            )
         )
         extra.addWidget(self.remember)
         extra.addStretch(1)
@@ -121,7 +124,7 @@ class LoginWindow(QDialog):
         body_layout.addWidget(self.enter)
 
         body_layout.addSpacing(10)
-        demo = QLabel("Демо-доступ: admin / admin123 · moderator / moder123 · buyer / buyer123")
+        demo = QLabel("АРМ администратора и модератора · пользователям — веб-версия")
         demo.setObjectName("demo-hint")
         demo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         demo.setFixedHeight(30)
@@ -163,6 +166,14 @@ class LoginWindow(QDialog):
         finally:
             self.enter.setEnabled(True)
             self.enter.setText("Войти  ➔")
+        role = (self.api.user or {}).get("role")
+        if role not in ("admin", "moderator"):
+            self.api.logout()
+            self._show_error(
+                "✖ Десктопное приложение предназначено для администратора и модератора. "
+                "Пользуйтесь веб-версией сайта."
+            )
+            return
         if self.remember.isChecked():
             QSettings("AdsBoard", "Client").setValue("login", self.login.text().strip())
         self.accept()

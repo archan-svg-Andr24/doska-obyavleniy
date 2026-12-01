@@ -75,8 +75,7 @@ TARIFF_PRICES = {"highlight": 149.0, "top": 299.0, "premium": 499.0}
 ROLE_LABELS = {
     "admin": "Администратор",
     "moderator": "Модератор",
-    "seller": "Продавец",
-    "buyer": "Покупатель",
+    "user": "Пользователь (покупатель и продавец)",
 }
 
 ORGANISATION_PREFIXES = ("ООО", "ИП", "АО", "ЗАО", "ПАО", "МУП", "ГУП")
